@@ -444,6 +444,8 @@ CDirectoryProvider::CDirectoryProvider(const CDirectoryProvider& other)
 CDirectoryProvider::~CDirectoryProvider()
 {
   Reset();
+  // Reset() does not wait for a timer callback that is already running.
+  m_nextJobTimer.Stop(true);
 }
 
 std::unique_ptr<IListProvider> CDirectoryProvider::Clone()
@@ -460,8 +462,8 @@ void CDirectoryProvider::StartDirectoryJob()
 
   CLog::Log(LOGDEBUG, "CDirectoryProvider[{}]: refreshing...", m_currentUrl);
   m_jobID = CServiceBroker::GetJobManager()->AddJob(
-      new CDirectoryJob(m_currentUrl, m_target.GetLabel(GetParentId(), false), m_currentSort,
-                        m_currentLimit, m_currentBrowse, GetParentId()),
+      new CDirectoryJob(m_currentUrl, m_nextJobTarget, m_currentSort, m_currentLimit,
+                        m_currentBrowse, GetParentId()),
       this);
 }
 
@@ -478,7 +480,18 @@ bool CDirectoryProvider::Update(bool forceRefresh)
   fireJob |= UpdateBrowse();
   fireJob &= !m_currentUrl.empty();
 
+  // Jobs are also started by the job worker and by the timer. Evaluating the label there would take
+  // the graphics context lock with m_section held, the reverse of the order used by the GUI thread.
+  const std::string target{m_target.GetLabel(GetParentId(), false)};
+
   std::unique_lock lock(m_section);
+  if (m_delayedJobStarted)
+  {
+    // That job got the target of the previous call. Refresh again if it has changed since then.
+    fireJob |= target != m_nextJobTarget && !m_currentUrl.empty();
+    m_delayedJobStarted = false;
+  }
+  m_nextJobTarget = target;
   if (m_updateState == UpdateState::INVALIDATED)
     fireJob = true;
   else if (m_updateState == UpdateState::DONE)
@@ -538,6 +551,7 @@ void CDirectoryProvider::Reset()
       CServiceBroker::GetJobManager()->CancelJob(m_jobID);
     m_jobID = 0;
     m_jobPending = false;
+    m_delayedJobStarted = false;
     m_lastJobStartedAt = {};
     m_nextJobTimer.Stop();
     m_items.clear();
@@ -566,15 +580,19 @@ void CDirectoryProvider::FreeResources(bool immediately)
 
 void CDirectoryProvider::OnJobComplete(unsigned int jobID, bool success, CJob* job)
 {
+  // Destroying items frees their textures, which takes the graphics context lock. The GUI thread
+  // holds that lock while it waits for m_section, so the old items must outlive our lock.
+  std::vector<CGUIStaticItemPtr> oldItems;
+
   std::unique_lock lock(m_section);
   if (success)
   {
+    oldItems.swap(m_items);
     if (job->GetPendingCallbackCount() > 1)
     {
       // Deep copy items since other callbacks will also receive this job's results,
       // and each container needs independent visibility state and layout
       const auto& sourceItems = static_cast<CDirectoryJob*>(job)->GetItems();
-      m_items.clear();
       m_items.reserve(sourceItems.size());
       for (const auto& item : sourceItems)
         m_items.emplace_back(std::make_shared<CGUIStaticItem>(*item));
@@ -604,6 +622,7 @@ void CDirectoryProvider::OnJobComplete(unsigned int jobID, bool success, CJob* j
     {
       // Finished job ended after job schedule timeslice was over. Start a new update job now.
       StartDirectoryJob();
+      m_delayedJobStarted = true;
     }
     else
     {
@@ -622,6 +641,7 @@ void CDirectoryProvider::OnTimeout()
   {
     // Start a new update job.
     StartDirectoryJob();
+    m_delayedJobStarted = true;
   }
 }
 
