@@ -1509,6 +1509,19 @@ void CFileItem::UpdateInfo(const CFileItem& item,
   UpdateMimeType(m_doContentLookup);
 }
 
+void CFileItem::ResetForceResolvedPath()
+{
+  // The path of a stack is needed while its parts are played
+  if (IsPlugin() && !IsStack() && GetProperty("ForceResolvePlugin").asBoolean(false))
+  {
+    SetDynPath("");
+    // The MIME type can be all that tells audio from video, so keep it. But with that of a
+    // playlist, the item would be refused before the plugin is called
+    if (PLAYLIST::IsPlayList(*this))
+      SetMimeType("");
+  }
+}
+
 void CFileItem::MergeInfo(const CFileItem& item)
 {
   //! @todo Merging metadata/art is implemented for video only
