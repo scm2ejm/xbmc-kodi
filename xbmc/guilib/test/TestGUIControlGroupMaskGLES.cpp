@@ -588,6 +588,21 @@ TEST_P(TestGUIControlGroupMaskGLES, FramebufferStencilAndHDRComposite)
   fbo.Cleanup();
 }
 
+TEST_P(TestGUIControlGroupMaskGLES, HDRCompositeOfDarkGrey)
+{
+  CFrameBufferObject fbo;
+  ASSERT_TRUE(fbo.Initialize());
+  ASSERT_TRUE(fbo.CreateAndBindToTexture(GL_TEXTURE_2D, SIZE, SIZE, GL_RGBA));
+  ASSERT_TRUE(fbo.BeginRender());
+  glClearColor(2 / 255.0f, 2 / 255.0f, 2 / 255.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  fbo.EndRender();
+
+  CompositeGui(fbo.Texture());
+  EXPECT_NEAR(ReadPixels()[0][0], 17, 1);
+  fbo.Cleanup();
+}
+
 TEST_P(TestGUIControlGroupMaskGLES, SeparateStencilAttachmentAndMissingStencil)
 {
   m_window->UseSeparateStencil();

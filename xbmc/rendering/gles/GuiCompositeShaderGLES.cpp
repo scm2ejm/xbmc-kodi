@@ -154,12 +154,13 @@ std::vector<float> CGuiCompositeShaderGLES::GeneratePQLUT(float sdrPeak)
   // PQ is display-referred (absolute luminance). sdrPeak is in PQ-normalized
   // units (nits / 10000), e.g. 203 nits = 0.0203. The LUT maps the full [0,1]
   // texture coordinate range to ForwardPQ([0, sdrPeak]), giving full LUT
-  // resolution across the actual SDR luminance range.
+  // resolution across the actual SDR luminance range. The index is the square
+  // root of the linear value, as PQ is steepest near black.
   std::vector<float> lut(LUT_SIZE);
   for (int i = 0; i < LUT_SIZE; i++)
   {
-    float L = static_cast<float>(i) / (LUT_SIZE - 1) * sdrPeak;
-    lut[i] = ForwardPQ(L);
+    float x = static_cast<float>(i) / (LUT_SIZE - 1);
+    lut[i] = ForwardPQ(x * x * sdrPeak);
   }
   return lut;
 }
