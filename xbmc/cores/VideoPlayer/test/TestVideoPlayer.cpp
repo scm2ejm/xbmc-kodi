@@ -174,6 +174,27 @@ public:
   }
   void SetDemuxer(std::unique_ptr<CDVDDemux> demuxer) { m_pDemuxer = std::move(demuxer); }
 
+  void StartAudio(const CDemuxStream& stream)
+  {
+    m_CurrentAudio.id = stream.uniqueId;
+    m_CurrentAudio.demuxerId = stream.demuxerId;
+    m_CurrentAudio.source = stream.source;
+  }
+  void StartAudioReplay() { m_CurrentAudio.StartReplay(); }
+  bool IsAudioReplaying() const { return m_CurrentAudio.replaying; }
+  // Returns whether the audio player would get the packet
+  bool DeliverAudio(CDemuxStream& stream, double dts)
+  {
+    DemuxPacket packet;
+    packet.iStreamId = stream.uniqueId;
+    packet.dts = dts;
+    packet.pts = dts;
+    if (IsReplayedPacket(&stream, &packet))
+      return false;
+    UpdateTimestamps(m_CurrentAudio, &packet);
+    return true;
+  }
+
   //! Opens \p next in place, as when a video is started while one plays
   void InvokeOpenFileInPlace(const CFileItem& next)
   {
@@ -837,6 +858,38 @@ TEST_F(TestVideoPlayer, IsStreamingDemuxerReturnsTrue)
 
   player.SetDemuxer(std::make_unique<CTestDemux>(true));
   EXPECT_TRUE(player.InvokeEvaluateIsStreaming());
+}
+
+// Blocks of four packets where only the first one has timestamps, like TrueHD in Matroska
+TEST_F(TestVideoPlayer, ReplayDropsPacketsWithoutTimestamps)
+{
+  constexpr int BLOCK = 4;
+  constexpr int PACKETS = 10 * BLOCK;
+  const auto dts = [](int i) { return i % BLOCK == 0 ? i * 1000.0 : DVD_NOPTS_VALUE; };
+
+  // the demuxer is stopped at any packet of a block
+  for (int read = 5 * BLOCK; read < 7 * BLOCK; ++read)
+  {
+    CTestPlayerCallback playercallback;
+    CTestVideoPlayer player(playercallback);
+    CDemuxStream stream(StreamType::AUDIO);
+    stream.uniqueId = 1;
+    stream.source = STREAM_SOURCE_DEMUX;
+    player.StartAudio(stream);
+
+    for (int i = 0; i < read; ++i)
+      EXPECT_TRUE(player.DeliverAudio(stream, dts(i)));
+
+    // twice, as the subtitle can be changed again before the end of the replay
+    player.StartAudioReplay();
+    for (int i = 2 * BLOCK; i < 3 * BLOCK; ++i)
+      EXPECT_FALSE(player.DeliverAudio(stream, dts(i)));
+
+    player.StartAudioReplay();
+    for (int i = BLOCK; i < PACKETS; ++i)
+      EXPECT_EQ(i >= read, player.DeliverAudio(stream, dts(i))) << "packet " << i << " of " << read;
+    EXPECT_FALSE(player.IsAudioReplaying());
+  }
 }
 
 TEST_F(TestVideoPlayer, GetSpeedChangeNotifications_ResumeToNormalFromPause)

@@ -143,6 +143,8 @@ public:
   bool inited;
   bool demuxDisabled; // disabled in the demuxer since it was opened
   bool replaying; // Demuxer re-reads what was already delivered, up to dts
+  unsigned int untimed; // packets without timestamps the stream got since dts
+  std::optional<unsigned int> untimedToReplay; // those still to be replayed, once dts is reached
   unsigned int packets;
   IDVDStreamPlayer::ESyncState syncState;
   double starttime;
@@ -183,6 +185,8 @@ public:
     inited = false;
     demuxDisabled = false;
     replaying = false;
+    untimed = 0;
+    untimedToReplay.reset();
     packets = 0;
     syncState = IDVDStreamPlayer::SYNC_STARTING;
     starttime = DVD_NOPTS_VALUE;
@@ -190,6 +194,12 @@ public:
     startpts = DVD_NOPTS_VALUE;
     lastdts = DVD_NOPTS_VALUE;
     avsync = AV_SYNC_FORCE;
+  }
+
+  void StartReplay()
+  {
+    replaying = id >= 0;
+    untimedToReplay.reset();
   }
 
   double dts_end()

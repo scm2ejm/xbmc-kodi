@@ -2018,16 +2018,29 @@ bool CVideoPlayer::IsReplayedPacket(CDemuxStream* stream, DemuxPacket* packet)
     if (!current->replaying || !CheckIsCurrent(*current, stream, packet))
       continue;
 
-    // A packet without timestamps can't be told from a new one, the stream keeps replaying
+    // current->dts is the last dts the stream got, up to it the packets are replayed. The
+    // packets without timestamps after it, e.g. the rest of a Matroska block with TrueHD
+    // audio, are replayed as far as the stream got them.
     const double dts{packet->dts != DVD_NOPTS_VALUE ? packet->dts : packet->pts};
     if (dts == DVD_NOPTS_VALUE)
-      return false;
+    {
+      if (!current->untimedToReplay)
+        return true;
 
-    // current->dts is the last dts the stream got, up to it the packets are replayed and
-    // the first one past it ends the replay
-    if (current->dts != DVD_NOPTS_VALUE && dts <= current->dts)
+      if (*current->untimedToReplay > 0)
+      {
+        --*current->untimedToReplay;
+        return true;
+      }
+    }
+    else if (current->dts != DVD_NOPTS_VALUE && dts <= current->dts)
+    {
+      if (dts == current->dts)
+        current->untimedToReplay = current->untimed;
       return true;
+    }
 
+    // The first packet past them ends the replay
     current->replaying = false;
     return false;
   }
@@ -2770,6 +2783,11 @@ void CVideoPlayer::UpdateTimestamps(CCurrentStream& current, DemuxPacket* pPacke
     dts = pPacket->dts;
   else if(pPacket->pts != DVD_NOPTS_VALUE)
     dts = pPacket->pts;
+
+  if (pPacket->dts != DVD_NOPTS_VALUE || pPacket->pts != DVD_NOPTS_VALUE)
+    current.untimed = 0;
+  else
+    current.untimed++;
 
   /* calculate some average duration */
   if(pPacket->duration != DVD_NOPTS_VALUE)
@@ -4473,8 +4491,8 @@ bool CVideoPlayer::RereadSubtitleData()
   if (!m_pDemuxer->SeekTime(static_cast<double>(time.count()), true))
     return false;
 
-  m_CurrentAudio.replaying = m_CurrentAudio.id >= 0;
-  m_CurrentVideo.replaying = m_CurrentVideo.id >= 0;
+  m_CurrentAudio.StartReplay();
+  m_CurrentVideo.StartReplay();
 
   CLog::LogF(LOGDEBUG, "re-reading subtitle data from demuxer time {}", time.count());
   return true;
