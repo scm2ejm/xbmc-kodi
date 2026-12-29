@@ -8,6 +8,8 @@
 
 #include "GuiCompositeShaderGLES.h"
 
+#include "ServiceBroker.h"
+#include "rendering/RenderSystem.h"
 #include "utils/log.h"
 
 extern "C"
@@ -15,6 +17,8 @@ extern "C"
 #include <libavutil/pixfmt.h>
 }
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace
@@ -38,20 +42,49 @@ float SRGBToLinear(float v)
   return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
+// GL_RGB10_A2 and glTexImage3D are part of GLES 3.0, but "#version 100" shaders
+// need the extension to sample a 3D texture.
+bool SupportsLUT3D()
+{
+  const CRenderSystemBase* renderSystem = CServiceBroker::GetRenderSystem();
+  unsigned int major{};
+  unsigned int minor{};
+  renderSystem->GetRenderVersion(major, minor);
+  return major >= 3 && renderSystem->IsExtSupported("GL_OES_texture_3D");
+}
+
 } // namespace
 
 CGuiCompositeShaderGLES::CGuiCompositeShaderGLES(const std::string& prefix)
+  : m_prefix(prefix),
+    m_useLUT3D(SupportsLUT3D())
 {
   VertexShader()->LoadSource("gles_gui_composite.vert", prefix);
-  PixelShader()->LoadSource("gles_gui_composite.frag", prefix);
+  PixelShader()->LoadSource("gles_gui_composite.frag",
+                            m_useLUT3D ? prefix + "#define KODI_GUI_LUT3D 1\n" : prefix);
 }
 
 CGuiCompositeShaderGLES::~CGuiCompositeShaderGLES()
 {
+  if (m_lut3DTexId)
+    glDeleteTextures(1, &m_lut3DTexId);
   if (m_lutDegammaTexId)
     glDeleteTextures(1, &m_lutDegammaTexId);
   if (m_lutTFTexId)
     glDeleteTextures(1, &m_lutTFTexId);
+}
+
+bool CGuiCompositeShaderGLES::CompileAndLink()
+{
+  return CGLSLShaderProgram::CompileAndLink() || (m_useLUT3D && FallBackToLUT1D());
+}
+
+bool CGuiCompositeShaderGLES::FallBackToLUT1D()
+{
+  CLog::Log(LOGWARNING, "CGuiCompositeShaderGLES: no 3D LUT, using the 1D LUTs");
+  m_useLUT3D = false;
+  PixelShader()->LoadSource("gles_gui_composite.frag", m_prefix);
+  return CGLSLShaderProgram::CompileAndLink();
 }
 
 void CGuiCompositeShaderGLES::OnCompiledAndLinked()
@@ -59,12 +92,14 @@ void CGuiCompositeShaderGLES::OnCompiledAndLinked()
   m_hPos = glGetAttribLocation(ProgramHandle(), "a_pos");
   m_hTex = glGetAttribLocation(ProgramHandle(), "a_tex");
   m_hSamp = glGetUniformLocation(ProgramHandle(), "u_samp");
+  m_hLut3D = glGetUniformLocation(ProgramHandle(), "u_lut3D");
   m_hLutDegamma = glGetUniformLocation(ProgramHandle(), "u_lutDegamma");
   m_hLutTF = glGetUniformLocation(ProgramHandle(), "u_lutTF");
   m_hProj = glGetUniformLocation(ProgramHandle(), "u_proj");
   m_hOotfGamma = glGetUniformLocation(ProgramHandle(), "u_ootfGamma");
   glUseProgram(ProgramHandle());
   glUniform1i(m_hSamp, 0);
+  glUniform1i(m_hLut3D, 1);
   glUniform1i(m_hLutDegamma, 1);
   glUniform1i(m_hLutTF, 2);
   glUseProgram(0);
@@ -74,6 +109,17 @@ bool CGuiCompositeShaderGLES::OnEnabled()
 {
   if (m_proj)
     glUniformMatrix4fv(m_hProj, 1, GL_FALSE, m_proj);
+
+  if (m_useLUT3D)
+  {
+    if (m_lut3DSdrPeak != m_sdrPeak)
+      CreateLUT3D(m_lut3DIsHLG);
+
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_3D, m_lut3DTexId);
+    glActiveTexture(GL_TEXTURE0);
+    return true;
+  }
 
   glUniform1f(m_hOotfGamma, m_ootfGamma);
 
@@ -165,8 +211,114 @@ std::vector<float> CGuiCompositeShaderGLES::GeneratePQLUT(float sdrPeak)
   return lut;
 }
 
+std::vector<uint32_t> CGuiCompositeShaderGLES::GenerateLUT3D(bool hlg, float sdrPeak)
+{
+  // The conversion is the one that gles_gui_composite.frag does without the 3D LUT.
+  // These are the linear values along an axis, from the inverse of its lutCoord.
+  std::array<float, LUT3D_SIZE> linear;
+  for (int i = 0; i < LUT3D_SIZE; i++)
+  {
+    const float x = static_cast<float>(i) / (LUT3D_SIZE - 1);
+    linear[i] = SRGBToLinear(
+        std::max({x * (32.0f / 255.0f), (x - 1.0f / 6.0f) * (96.0f / 255.0f), (x - 0.4f) / 0.6f}));
+  }
+
+  // Interpolated from the 1D LUT, as ForwardPQ() for all 3 * 33^3 values is slow.
+  const std::vector<float> pqLUT = GeneratePQLUT(sdrPeak);
+  auto toPQ = [&pqLUT](float v)
+  {
+    const float x = std::sqrt(std::min(v, 1.0f)) * (LUT_SIZE - 1);
+    const int i = std::min(static_cast<int>(x), LUT_SIZE - 2);
+    return pqLUT[i] + (pqLUT[i + 1] - pqLUT[i]) * (x - i);
+  };
+  auto toHLG = [](float v)
+  {
+    return v <= 1.0f ? 0.5f * std::sqrt(v) : 0.17883277f * std::log(v - 0.28466892f) + 0.55991073f;
+  };
+  auto quantize = [](float v)
+  { return static_cast<uint32_t>(std::clamp(v, 0.0f, 1.0f) * 1023.0f + 0.5f); };
+
+  std::vector<uint32_t> lut(LUT3D_SIZE * LUT3D_SIZE * LUT3D_SIZE);
+  auto entry = lut.begin();
+  for (const float b : linear)
+  {
+    for (const float g : linear)
+    {
+      for (const float r : linear)
+      {
+        std::array<float, 3> color{0.6274f * r + 0.3293f * g + 0.0433f * b,
+                                   0.0691f * r + 0.9195f * g + 0.0114f * b,
+                                   0.0164f * r + 0.0880f * g + 0.8956f * b};
+        if (hlg)
+        {
+          // GUI white (203 nits) relative to the BT.2100 reference display (1000 nits)
+          constexpr float white = 203.0f / 1000.0f;
+          const float Y = white * (0.2627f * color[0] + 0.6780f * color[1] + 0.0593f * color[2]);
+          const float scale = white * 12.0f * std::pow(std::max(1e-6f, Y), (1.0f - 1.2f) / 1.2f);
+          for (float& v : color)
+            v = toHLG(v * scale);
+        }
+        else
+        {
+          for (float& v : color)
+            v = toPQ(v);
+        }
+        *entry++ = quantize(color[0]) | quantize(color[1]) << 10 | quantize(color[2]) << 20;
+      }
+    }
+  }
+  return lut;
+}
+
+bool CGuiCompositeShaderGLES::CreateLUT3D(bool hlg)
+{
+  m_lut3DIsHLG = hlg;
+  m_lut3DSdrPeak = m_sdrPeak;
+  const std::vector<uint32_t> lut = GenerateLUT3D(hlg, m_sdrPeak);
+
+  while (glGetError() != GL_NO_ERROR)
+  {
+  }
+
+  GLuint texId;
+  glGenTextures(1, &texId);
+  glBindTexture(GL_TEXTURE_3D, texId);
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_RGB10_A2, LUT3D_SIZE, LUT3D_SIZE, LUT3D_SIZE, 0, GL_RGBA,
+               GL_UNSIGNED_INT_2_10_10_10_REV, lut.data());
+  const bool uploaded = glGetError() == GL_NO_ERROR;
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_3D, 0);
+
+  if (!uploaded)
+  {
+    CLog::Log(LOGERROR, "CGuiCompositeShaderGLES::CreateLUT3D - failed to create 3D LUT texture");
+    glDeleteTextures(1, &texId);
+    return false;
+  }
+
+  if (m_lut3DTexId)
+    glDeleteTextures(1, &m_lut3DTexId);
+  m_lut3DTexId = texId;
+  CLog::Log(LOGDEBUG, "CGuiCompositeShaderGLES::CreateLUT3D - created 3D LUT for {}",
+            hlg ? "HLG" : "PQ");
+  return true;
+}
+
 bool CGuiCompositeShaderGLES::CreateLUTs(int colorTransfer)
 {
+  const bool hlg = colorTransfer == AVCOL_TRC_ARIB_STD_B67;
+  if (m_useLUT3D && (hlg || colorTransfer == AVCOL_TRC_SMPTE2084))
+  {
+    if (CreateLUT3D(hlg))
+      return true;
+    if (!FallBackToLUT1D())
+      return false;
+  }
+
   if (m_lutDegammaTexId)
     glDeleteTextures(1, &m_lutDegammaTexId);
   if (m_lutTFTexId)

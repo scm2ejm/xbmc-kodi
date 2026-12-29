@@ -77,8 +77,10 @@ public:
   void UseSeparateStencil()
   {
     separateStencil = true;
-    m_RenderVersionMajor = 2;
+    UseGLES2();
   }
+  void UseGLES2() { m_RenderVersionMajor = 2; }
+  void UseGLES3() { m_RenderVersionMajor = 3; }
   bool frontToBack{false};
   ClearFunction clearFunction{ClearFunction::FIXED_FUNCTION};
   bool separateStencil{false};
@@ -311,11 +313,11 @@ protected:
     }
     EXPECT_EQ(wrong, 0u);
   }
-  void CompositeGui(GLuint texture)
+  void CompositeGui(GLuint texture, int colorTransfer = AVCOL_TRC_SMPTE2084)
   {
     CGuiCompositeShaderGLES composite("");
     ASSERT_TRUE(composite.CompileAndLink());
-    ASSERT_TRUE(composite.CreateLUTs(AVCOL_TRC_SMPTE2084));
+    ASSERT_TRUE(composite.CreateLUTs(colorTransfer));
     const GLfloat projection[]{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, -1, 0, -1, -1, 0, 1};
     composite.SetProjection(projection);
     ASSERT_TRUE(composite.Enable());
@@ -600,6 +602,51 @@ TEST_P(TestGUIControlGroupMaskGLES, HDRCompositeOfDarkGrey)
 
   CompositeGui(fbo.Texture());
   EXPECT_NEAR(ReadPixels()[0][0], 17, 1);
+  fbo.Cleanup();
+}
+
+TEST_P(TestGUIControlGroupMaskGLES, HDRCompositeWithAndWithout3DLUT)
+{
+  // The 3D LUT is only used with GLES 3
+  unsigned int major{};
+  unsigned int minor{};
+  m_window->GetRenderVersion(major, minor);
+  if (major < 3 || !m_window->IsExtSupported("GL_OES_texture_3D"))
+    GTEST_SKIP();
+
+  CFrameBufferObject fbo;
+  ASSERT_TRUE(fbo.Initialize());
+  ASSERT_TRUE(fbo.CreateAndBindToTexture(GL_TEXTURE_2D, SIZE, SIZE, GL_RGBA));
+  ASSERT_TRUE(fbo.BeginRender());
+  // 256 colors, more of them dark than bright
+  glEnable(GL_SCISSOR_TEST);
+  const auto level = [](int i) { return static_cast<float>(i * i) / (15 * 15); };
+  constexpr int CELL = SIZE / 16;
+  for (int y = 0; y < 16; ++y)
+  {
+    for (int x = 0; x < 16; ++x)
+    {
+      glScissor(x * CELL, y * CELL, CELL, CELL);
+      glClearColor(level(x), level(y), level((x + y) % 16), 1.0f);
+      glClear(GL_COLOR_BUFFER_BIT);
+    }
+  }
+  glDisable(GL_SCISSOR_TEST);
+  fbo.EndRender();
+
+  for (int colorTransfer : {AVCOL_TRC_SMPTE2084, AVCOL_TRC_ARIB_STD_B67})
+  {
+    CompositeGui(fbo.Texture(), colorTransfer);
+    const auto with = ReadPixels();
+    m_window->UseGLES2();
+    CompositeGui(fbo.Texture(), colorTransfer);
+    const auto without = ReadPixels();
+    m_window->UseGLES3();
+
+    for (size_t i = 0; i < with.size(); ++i)
+      for (size_t c = 0; c < 3; ++c)
+        ASSERT_NEAR(with[i][c], without[i][c], 2) << "pixel " << i << " channel " << c;
+  }
   fbo.Cleanup();
 }
 

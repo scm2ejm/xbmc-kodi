@@ -8,9 +8,20 @@
 
 #version 100
 
+#ifdef KODI_GUI_LUT3D
+#extension GL_OES_texture_3D : require
+#endif
+
 precision mediump float;
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+varying highp vec2 v_tex;
+#else
 varying vec2 v_tex;
+#endif
 uniform sampler2D u_samp;       // GUI FBO texture (sRGB, rendered by GUI shaders)
+#ifdef KODI_GUI_LUT3D
+uniform mediump sampler3D u_lut3D; // sRGB BT.709 -> PQ or HLG BT.2020 (33 entries per axis)
+#else
 uniform sampler2D u_lutDegamma; // sRGB -> linear LUT (IEC 61966-2-1)
 uniform sampler2D u_lutTF;      // sqrt(linear) -> PQ LUT (256 entries, sdrPeak baked in)
 uniform float u_ootfGamma;      // HLG: OOTF gamma (1.2 for BT.2100 1000-nit ref)
@@ -22,6 +33,7 @@ const mat3 bt709_to_bt2020 = mat3(
   0.3293,  0.9195,  0.0880,
   0.0433,  0.0114,  0.8956
 );
+#endif
 
 void main()
 {
@@ -33,6 +45,13 @@ void main()
   if (gui.a == 0.0)
     discard;
 
+#ifdef KODI_GUI_LUT3D
+  // The axes have three linear pieces, finer near black where PQ is steepest: 8 intervals
+  // up to 8/255, 7 up to 29/255 and 17 above. GenerateLUT3D() has the inverse.
+  vec3 lutCoord = min(gui.rgb * (255.0 / 32.0),
+                      min(gui.rgb * (255.0 / 96.0) + (1.0 / 6.0), gui.rgb * 0.6 + 0.4));
+  vec3 result = texture3D(u_lut3D, lutCoord * (32.0 / 33.0) + (0.5 / 33.0)).rgb;
+#else
   // sRGB -> linear via LUT (IEC 61966-2-1 EOTF, replaces inline pow)
   vec3 lutCoord = (clamp(gui.rgb, 0.0, 1.0) * 255.0 + 0.5) / 256.0;
   vec3 linear = vec3(
@@ -79,6 +98,7 @@ void main()
       texture2D(u_lutTF, vec2(lutCoord.b, 0.5)).r
     );
   }
+#endif
 
   // Limited-range encoding at the BO write boundary. Canonical normalized
   // ratios (bit-depth-agnostic in float space; BO write quantizes to the
