@@ -1,0 +1,11 @@
+# product files compiled into the test
+xbmc/cores/VideoPlayer/VideoRenderers/FrameBufferObject.cpp
+xbmc/guilib/Shader.cpp
+xbmc/platform/posix/threads/RecursiveMutex.cpp
+xbmc/rendering/GLExtensions.cpp
+xbmc/rendering/RenderSystem.cpp
+xbmc/rendering/gles/GuiCompositeGLES.cpp
+xbmc/rendering/gles/GuiCompositeShaderGLES.cpp
+xbmc/rendering/gles/RenderSystemGLES.cpp
+xbmc/utils/GLUtils.cpp
+xbmc/utils/GLBufferObject.cpp
