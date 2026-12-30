@@ -8,6 +8,7 @@
 
 #include "GUIDialogProgress.h"
 
+#include "GUIDialogBusy.h"
 #include "ServiceBroker.h"
 #include "guilib/GUIProgressControl.h"
 #include "guilib/GUIWindowManager.h"
@@ -226,6 +227,11 @@ bool CGUIDialogProgress::WaitOnEvent(CEvent& event)
   {
     if (IsCanceled())
       return false;
+
+    // Progress() does nothing if someone has closed the dialog in the meantime, but the event might
+    // depend on us processing messages and calls from add-ons
+    if (!m_active)
+      return CGUIDialogBusy::WaitOnEvent(event);
 
     Progress();
   }

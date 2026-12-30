@@ -152,7 +152,7 @@ bool CScriptRunner::WaitOnScriptResult(int scriptId,
       CRunningScriptObserver scriptObs(scriptId, m_scriptDone);
 
       auto& wm = CServiceBroker::GetGUI()->GetWindowManager();
-      // A closing progress dialog stops pumping the render loop once it becomes inactive.
+      // Not a closing progress dialog, we would show the busy dialog as soon as it is closed.
       if (wm.GetTopmostModalDialog(true) == WINDOW_DIALOG_PROGRESS)
       {
         auto progress = wm.GetWindow<CGUIDialogProgress>(WINDOW_DIALOG_PROGRESS);
