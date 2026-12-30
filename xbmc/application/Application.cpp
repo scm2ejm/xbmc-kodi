@@ -1982,7 +1982,8 @@ bool CApplication::PlayFile(CFileItem item, const std::string& player, bool bRes
 
   if (!bRestart)
   {
-    appPlayer->SetPlaySpeed(1);
+    if (!appPlayer->IsPausedPlayback())
+      appPlayer->SetPlaySpeed(1);
 
     m_nextPlaylistItem = -1;
     stackHelper->Clear();
@@ -2047,7 +2048,12 @@ bool CApplication::PlayFile(CFileItem item, const std::string& player, bool bRes
 
   // The music can have queued its next song while this file was resolved
   if (!bRestart)
+  {
     m_nextPlaylistItem = -1;
+    // Not before the new item is ready: a paused item would continue until then
+    if (appPlayer->IsPausedPlayback())
+      appPlayer->SetPlaySpeed(1);
+  }
 
   appPlayer->OpenFile(resolvedItem, appPlay.GetPlayerOptions(),
                       m_ServiceManager->GetPlayerCoreFactory(), appPlay.GetResolvedPlayer(), *this);
