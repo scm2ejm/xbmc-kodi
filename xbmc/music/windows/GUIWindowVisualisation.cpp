@@ -23,6 +23,8 @@
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
 
+#include <memory>
+
 using namespace KODI;
 using namespace MUSIC_INFO;
 
@@ -166,8 +168,8 @@ bool CGUIWindowVisualisation::OnMessage(CGUIMessage& message)
       CGUIInfoManager& infoMgr = CServiceBroker::GetGUI()->GetInfoManager();
       infoMgr.GetInfoProviders().GetPlayerInfoProvider().SetShowInfo(true);  // always show the info initially.
       CGUIWindow::OnMessage(message);
-      if (infoMgr.GetCurrentSongTag())
-        m_tag = *infoMgr.GetCurrentSongTag();
+      if (const auto tag = infoMgr.GetCurrentSongTag(); tag)
+        m_tag = *tag;
 
       if (CServiceBroker::GetSettingsComponent()->GetSettings()->GetBool(CSettings::SETTING_MYMUSIC_SONGTHUMBINVIS))
       { // always on
@@ -212,7 +214,7 @@ void CGUIWindowVisualisation::FrameMove()
   CGUIInfoManager& infoMgr = CServiceBroker::GetGUI()->GetInfoManager();
 
   // check for a tag change
-  const CMusicInfoTag* tag = infoMgr.GetCurrentSongTag();
+  const std::shared_ptr<const CMusicInfoTag> tag = infoMgr.GetCurrentSongTag();
   if (tag && *tag != m_tag)
   { // need to fade in then out again
     m_tag = *tag;

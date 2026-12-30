@@ -121,8 +121,8 @@ void CAirTunesServer::RefreshMetadata()
   std::unique_lock lock(m_metadataLock);
   MUSIC_INFO::CMusicInfoTag tag;
   CGUIInfoManager& infoMgr = CServiceBroker::GetGUI()->GetInfoManager();
-  if (infoMgr.GetCurrentSongTag())
-    tag = *infoMgr.GetCurrentSongTag();
+  if (const auto currentTag = infoMgr.GetCurrentSongTag(); currentTag)
+    tag = *currentTag;
   if (!m_metadata[0].empty())
     tag.SetAlbum(m_metadata[0]);//album
   if (!m_metadata[1].empty())

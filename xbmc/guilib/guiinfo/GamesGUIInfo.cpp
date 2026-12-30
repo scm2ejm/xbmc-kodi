@@ -35,6 +35,8 @@
 #include "utils/Variant.h"
 #include "utils/log.h"
 
+#include <memory>
+
 using namespace KODI::GUILIB::GUIINFO;
 using namespace KODI::GAME;
 using namespace KODI::RETRO;
@@ -56,7 +58,7 @@ namespace
  *   - The item can be updated at runtime via TMSG_UPDATE_PLAYER_ITEM, which
  *     updates the application's item silently and GUIInfoManager directly
  */
-const CGameInfoTag* GetGUIGameTag()
+std::shared_ptr<const CGameInfoTag> GetGUIGameTag()
 {
   // Use const access because infotags can accidentally be created
   // when querying a tag that isn't set, which can completely break
@@ -207,7 +209,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_TITLE:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         value = tag->GetTitle();
         return true;
@@ -216,7 +218,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_PLATFORM:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         value = tag->GetPlatform();
         return true;
@@ -225,7 +227,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_GENRES:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         value = StringUtils::Join(tag->GetGenres(), ", ");
         return true;
@@ -234,7 +236,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_PUBLISHER:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         value = tag->GetPublisher();
         return true;
@@ -243,7 +245,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_DEVELOPER:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         value = tag->GetDeveloper();
         return true;
@@ -252,7 +254,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_OVERVIEW:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         value = tag->GetOverview();
         return true;
@@ -261,7 +263,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_GAME_CLIENT:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         value = tag->GetGameClient();
         return true;
@@ -270,7 +272,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_GAME_CLIENT_NAME:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         ADDON::AddonPtr addon;
         if (CServiceBroker::GetAddonMgr().GetAddon(tag->GetGameClient(), addon,
@@ -285,7 +287,7 @@ bool CGamesGUIInfo::GetLabel(std::string& value,
     }
     case RETROPLAYER_GAME_CLIENT_PLATFORMS:
     {
-      if (const auto* tag = GetGUIGameTag(); tag != nullptr)
+      if (const auto tag = GetGUIGameTag(); tag != nullptr)
       {
         ADDON::AddonPtr addon;
         if (CServiceBroker::GetAddonMgr().GetAddon(tag->GetGameClient(), addon,

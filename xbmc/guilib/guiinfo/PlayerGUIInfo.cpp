@@ -149,17 +149,23 @@ bool CPlayerGUIInfo::ToggleShowInfo()
   return m_playerShowInfo;
 }
 
+std::shared_ptr<const CFileItem> CPlayerGUIInfo::GetCurrentItem() const
+{
+  std::lock_guard lock(m_currentItemMutex);
+  return m_currentItem;
+}
+
 bool CPlayerGUIInfo::InitCurrentItem(CFileItem* item)
 {
+  std::shared_ptr<const CFileItem> currentItem;
   if (item && m_appPlayer->IsPlaying())
   {
     CLog::Log(LOGDEBUG, "CPlayerGUIInfo::InitCurrentItem({})", CURL::GetRedacted(item->GetPath()));
-    m_currentItem = std::make_unique<CFileItem>(*item);
+    currentItem = std::make_shared<const CFileItem>(*item);
   }
-  else
-  {
-    m_currentItem.reset();
-  }
+
+  std::lock_guard lock(m_currentItemMutex);
+  m_currentItem.swap(currentItem);
   return false;
 }
 
@@ -690,17 +696,18 @@ bool CPlayerGUIInfo::GetBool(bool& value,
           // playing file path
           value = item->GetProperty("isplaying").asBoolean();
         }
-        else if (m_currentItem && !m_currentItem->GetPath().empty())
+        else if (const auto currentItem = GetCurrentItem();
+                 currentItem && !currentItem->GetPath().empty())
         {
           if (!g_application.m_strPlayListFile.empty())
           {
             //playlist file that is currently playing or the playlistitem that is currently playing.
             value =
-                item->IsPath(g_application.m_strPlayListFile) || m_currentItem->IsSamePath(item);
+                item->IsPath(g_application.m_strPlayListFile) || currentItem->IsSamePath(item);
           }
           else
           {
-            value = m_currentItem->IsSamePath(item);
+            value = currentItem->IsSamePath(item);
           }
           return true;
         }

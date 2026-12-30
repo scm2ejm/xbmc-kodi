@@ -14,6 +14,7 @@
 #include "messaging/IMessageTarget.h"
 #include "threads/CriticalSection.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -140,13 +141,13 @@ public:
 
   // Current song stuff
   void SetCurrentAlbumThumb(const std::string& thumbFileName);
-  const MUSIC_INFO::CMusicInfoTag* GetCurrentSongTag() const;
+  std::shared_ptr<const MUSIC_INFO::CMusicInfoTag> GetCurrentSongTag() const;
 
   // Current video stuff
-  const CVideoInfoTag* GetCurrentMovieTag() const;
+  std::shared_ptr<const CVideoInfoTag> GetCurrentMovieTag() const;
 
   // Current game stuff
-  const KODI::GAME::CGameInfoTag* GetCurrentGameTag() const;
+  std::shared_ptr<const KODI::GAME::CGameInfoTag> GetCurrentGameTag() const;
 
   void UpdateAVInfo() const;
 
@@ -256,6 +257,23 @@ private:
   void SetCurrentSongTag(const MUSIC_INFO::CMusicInfoTag& tag);
   void SetCurrentVideoTag(const CVideoInfoTag& tag);
 
+  /*! \brief Get the currently playing file item, from any thread. Never nullptr.
+   */
+  std::shared_ptr<const CFileItem> GetCurrentFile() const;
+  /*! \brief Replace the currently playing file item. Other threads may still read the
+   previous one, so an item must not be changed after it was passed here.
+   */
+  void SetCurrentFile(std::shared_ptr<const CFileItem> item);
+  /*! \brief Replace the currently playing file item if it is still the expected one.
+   \return false if another thread has replaced it in the meantime
+   */
+  bool ReplaceCurrentFile(const std::shared_ptr<const CFileItem>& expected,
+                          std::shared_ptr<const CFileItem> item);
+  /*! \brief Change the currently playing file item.
+   \param change Called with a copy of the item, again if another thread was faster
+   */
+  void ChangeCurrentFile(const std::function<void(CFileItem& item)>& change);
+
   // Vector of multiple information mapped to a single integer lookup
   std::vector<KODI::GUILIB::GUIINFO::CGUIInfo> m_multiInfo;
   mutable CCriticalSection m_critMultiInfo;
@@ -265,7 +283,8 @@ private:
   bool m_listItemPublished = false;
 
   // Current playing stuff
-  std::unique_ptr<CFileItem> m_currentFile;
+  mutable CCriticalSection m_currentFileSection;
+  std::shared_ptr<const CFileItem> m_currentFile;
 
   using INFOBOOLTYPE =
       std::set<INFO::InfoPtr, bool (*)(const INFO::InfoPtr&, const INFO::InfoPtr&)>;

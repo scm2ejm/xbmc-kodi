@@ -13,6 +13,7 @@ set(SOURCES TestFFmpegImage.cpp
             TestGUIFontTTF.cpp
             TestGUIImage.cpp
             TestGUIIncludes.cpp
+            TestGUIInfoManager.cpp
             TestGUIPanelContainer.cpp
             TestGUILabel.cpp
             TestGUIListItemLayout.cpp

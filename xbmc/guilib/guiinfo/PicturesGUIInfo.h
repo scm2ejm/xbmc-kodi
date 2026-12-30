@@ -11,6 +11,7 @@
 #include "guilib/guiinfo/GUIInfoProvider.h"
 
 #include <memory>
+#include <mutex>
 
 namespace KODI::GUILIB::GUIINFO
 {
@@ -40,10 +41,11 @@ public:
                const CGUIInfo& info) const override;
 
   void SetCurrentSlide(CFileItem* item);
-  const CFileItem* GetCurrentSlide() const;
+  std::shared_ptr<const CFileItem> GetCurrentSlide() const;
 
 private:
-  std::unique_ptr<CFileItem> m_currentSlide;
+  mutable std::mutex m_currentSlideMutex;
+  std::shared_ptr<const CFileItem> m_currentSlide;
 };
 
 } // namespace KODI::GUILIB::GUIINFO

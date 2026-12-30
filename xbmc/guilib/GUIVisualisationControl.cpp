@@ -284,7 +284,7 @@ void CGUIVisualisationControl::UpdateTrack()
 
   m_instance->UpdateAlbumart(m_albumThumb.c_str());
 
-  const MUSIC_INFO::CMusicInfoTag* tag =
+  const std::shared_ptr<const MUSIC_INFO::CMusicInfoTag> tag =
       CServiceBroker::GetGUI()->GetInfoManager().GetCurrentSongTag();
   if (!tag)
     return;
