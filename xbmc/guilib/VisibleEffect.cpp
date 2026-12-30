@@ -580,8 +580,16 @@ void CAnimation::Calculate(const CPoint &center)
   for (unsigned int i = 0; i < m_effects.size(); i++)
   {
     CAnimEffect *effect = m_effects[i];
-    if (effect->GetLength())
+    if (effect->GetLength() != effect->GetDelay())
       effect->Calculate(m_delay + m_amount, center);
+    else if (effect->GetDelay())
+    { // no duration of its own, so it's applied once its delay has passed, and undone in reverse
+      const unsigned int time = m_delay + m_amount;
+      const bool started =
+          m_currentProcess == ANIM_PROCESS_NORMAL && m_currentState != ANIM_STATE_DELAYED;
+      const bool applied = time > effect->GetDelay() || (time == effect->GetDelay() && started);
+      effect->ApplyState(applied ? ANIM_STATE_APPLIED : ANIM_STATE_NONE, center);
+    }
     else
     { // effect has length zero, so either apply complete
       if (m_currentProcess == ANIM_PROCESS_NORMAL)
