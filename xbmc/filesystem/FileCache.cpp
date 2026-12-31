@@ -14,6 +14,7 @@
 #include "URL.h"
 #include "settings/Settings.h"
 #include "settings/SettingsComponent.h"
+#include "threads/SystemClock.h"
 #include "threads/Thread.h"
 #include "utils/log.h"
 
@@ -131,6 +132,7 @@ bool CFileCache::Open(const CURL& url)
 
   std::unique_lock lock(m_sync);
 
+  m_aborted = false;
   m_sourcePath = url.GetRedacted();
 
   CLog::Log(LOGDEBUG, "CFileCache::{} - <{}> opening", __FUNCTION__, m_sourcePath);
@@ -419,6 +421,8 @@ void CFileCache::Process()
     ssize_t iRead = 0;
     if (maxSourceRead > 0)
       iRead = m_source->Read(buffer.get(), maxSourceRead);
+    if (m_bStop)
+      break;
     if (iRead < 0)
       sourceReadFailed = true;
     else if (iRead > 0)
@@ -586,9 +590,11 @@ retry:
     }
 
     // just wait for some data to show up
-    iRc = m_pCache->WaitForData(1, 10s);
+    iRc = WaitForData(1, 10s);
     if (iRc > 0)
       goto retry;
+    if (m_aborted)
+      return -1;
     if (!m_sourcePositionValid)
     {
       SetLastError(m_seekError != 0 ? m_seekError : EIO);
@@ -699,7 +705,7 @@ int64_t CFileCache::Seek(int64_t iFilePosition, int iWhence)
     while (!m_seekEnded.Wait(100ms))
     {
       // SeekEnded will never be set if FileCache thread is not running
-      if (!CThread::IsRunning())
+      if (!CThread::IsRunning() || m_aborted)
         return -1;
     }
 
@@ -714,7 +720,7 @@ int64_t CFileCache::Seek(int64_t iFilePosition, int iWhence)
     {
       CLog::Log(LOGDEBUG, "CFileCache::{} - <{}> waiting for position {}", __FUNCTION__,
                 m_sourcePath, iTarget);
-      if (m_pCache->WaitForData(static_cast<uint32_t>(iTarget - m_seekPos), 10s) <
+      if (WaitForData(static_cast<uint32_t>(iTarget - m_seekPos), 10s) <
           iTarget - m_seekPos)
       {
         CLog::Log(LOGWARNING, "CFileCache::{} - <{}> failed to get remaining data", __FUNCTION__,
@@ -757,7 +763,22 @@ void CFileCache::StopThread(bool bWait /*= true*/)
   m_bStop = true;
   //Process could be waiting for seekEvent
   m_seekEvent.Set();
+  // or for data of a source that has stalled
+  if (IsRunning())
+    m_source->IoControl(IOControl::ABORT, nullptr);
   CThread::StopThread(bWait);
+}
+
+int64_t CFileCache::WaitForData(uint32_t minimum, std::chrono::milliseconds timeout)
+{
+  XbmcThreads::EndTime<> endtime{timeout};
+  int64_t avail;
+  do
+    avail = m_pCache->WaitForData(minimum, 100ms);
+  while ((avail == CACHE_RC_TIMEOUT || (avail >= 0 && avail < minimum)) &&
+         !m_pCache->IsEndOfInput() && !m_aborted && !endtime.IsTimePast());
+
+  return avail;
 }
 
 const std::string CFileCache::GetProperty(XFILE::FileProperty type, const std::string &name) const
@@ -807,6 +828,13 @@ int CFileCache::IoControl(IOControl request, void* param)
             !m_sourcePositionValid.load(std::memory_order_acquire))
                ? 1
                : 0;
+
+  if (request == IOControl::ABORT)
+  {
+    m_aborted = true;
+    m_source->IoControl(request, param);
+    return 0;
+  }
 
   return -1;
 }

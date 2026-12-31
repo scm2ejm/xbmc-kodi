@@ -10,6 +10,8 @@
 
 #include "DVDInputStream.h"
 
+#include <mutex>
+
 class CDVDInputStreamFile : public CDVDInputStream
 {
 public:
@@ -17,6 +19,7 @@ public:
   ~CDVDInputStreamFile() override;
   bool Open() override;
   void Close() override;
+  void Abort() override;
   int Read(uint8_t* buf, int buf_size) override;
   int64_t Seek(int64_t offset, int whence) override;
   bool IsEOF() override;
@@ -30,4 +33,8 @@ protected:
   XFILE::CFile* m_pFile = nullptr;
   bool m_eof = false;
   unsigned int m_flags = 0;
+
+private:
+  std::mutex m_abortMutex;
+  bool m_canAbort = false; // m_pFile is open, guarded by m_abortMutex
 };

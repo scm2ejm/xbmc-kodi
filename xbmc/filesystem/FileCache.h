@@ -92,6 +92,10 @@ public:
     CFileCache(unsigned int flags, std::unique_ptr<IFileCacheSource> source);
 
   private:
+    // like that of the cache strategy, but ends when the reads are aborted
+    int64_t WaitForData(uint32_t minimum, std::chrono::milliseconds timeout);
+
+    std::atomic<bool> m_aborted{false};
     // Allow the EOF regression test to observe seek waiters without exposing
     // the events
     friend class ::TestFileCache;

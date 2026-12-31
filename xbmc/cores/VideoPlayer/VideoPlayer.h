@@ -29,6 +29,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -595,6 +596,7 @@ protected:
   void CheckBetterStream(CCurrentStream& current, CDemuxStream* stream);
   void CheckStreamChanges(CCurrentStream& current, CDemuxStream* stream);
 
+  void SetInput(CDVDInputStream* input, bool played);
   bool OpenInputStream();
   bool OpenDemuxStream();
   void CloseDemuxer();
@@ -751,6 +753,9 @@ protected:
   CDVDOverlayContainer m_overlayContainer;
 
   std::shared_ptr<CDVDInputStream> m_pInputStream;
+  std::mutex m_inputMutex;
+  CDVDInputStream* m_input = nullptr; // m_pInputStream, for aborts from other threads
+  bool m_inputPlayed = false; // and not only being opened
   std::unique_ptr<CDVDDemux> m_pDemuxer;
   std::shared_ptr<CDVDDemux> m_pSubtitleDemuxer;
   std::unordered_map<int64_t, std::shared_ptr<CDVDDemux>> m_subtitleDemuxerMap;

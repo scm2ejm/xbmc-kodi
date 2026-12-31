@@ -154,6 +154,8 @@ public:
       SetLastError(EACCES);
       return m_seekPossible;
     }
+    if (request == IOControl::ABORT && m_supportsAbort)
+      m_allowFirstRead.Set();
     return 0;
   }
   IFile* GetImplementation() override { return nullptr; }
@@ -163,6 +165,7 @@ public:
     m_seekOutcomes.emplace_back(SeekOutcome{result, error});
   }
   void SetLength(int64_t length) { m_length = length; }
+  void SetSupportsAbort(bool supported) { m_supportsAbort = supported; }
   void SetChunkSize(int size) { m_chunkSize = size; }
   void SetFirstReadSize(size_t size) { m_firstReadSize = size; }
   void SetSeekPossible(int possible) { m_seekPossible = possible; }
@@ -186,6 +189,7 @@ public:
 
 private:
   bool m_firstRead{true};
+  bool m_supportsAbort{true};
   int m_failReads{0};
   bool m_positionUncertain{false};
   bool m_operationRecorded{false};
@@ -323,6 +327,79 @@ TEST(TestFileCache, NormalSourceSeekReturnsRequestedPosition)
   ASSERT_TRUE(seekEntered);
   ASSERT_TRUE(seekReady);
   EXPECT_EQ(256 * 1024, seekResult.get());
+}
+
+TEST(TestFileCache, CloseAbortsReadOfStalledSource)
+{
+  using namespace std::chrono_literals;
+
+  auto source = std::make_unique<CGatedFileCacheSource>();
+  auto* sourcePtr = source.get();
+  TestFileCache cache{READ_AUDIO_VIDEO, std::move(source)};
+
+  ASSERT_TRUE(cache.Open(CURL{"mock://server/movie.mkv"}));
+  ASSERT_TRUE(sourcePtr->WaitForFirstRead(5s));
+
+  auto closed = std::async(std::launch::async, [&]() { cache.Close(); });
+  const bool closedInTime = closed.wait_for(5s) == std::future_status::ready;
+  sourcePtr->AllowFirstRead();
+
+  EXPECT_TRUE(closedInTime);
+}
+
+TEST(TestFileCache, AbortEndsReadThatWaitsForData)
+{
+  using namespace std::chrono_literals;
+
+  auto source = std::make_unique<CGatedFileCacheSource>();
+  auto* sourcePtr = source.get();
+  sourcePtr->SetSupportsAbort(false);
+  TestFileCache cache{READ_AUDIO_VIDEO, std::move(source)};
+
+  ASSERT_TRUE(cache.Open(CURL{"mock://server/movie.mkv"}));
+  ASSERT_TRUE(sourcePtr->WaitForFirstRead(5s));
+
+  auto read = std::async(std::launch::async,
+                         [&]()
+                         {
+                           char byte;
+                           return cache.Read(&byte, 1);
+                         });
+  EXPECT_EQ(std::future_status::timeout, read.wait_for(300ms));
+
+  EXPECT_EQ(0, cache.IoControl(IOControl::ABORT, nullptr));
+  const bool ended = read.wait_for(5s) == std::future_status::ready;
+  sourcePtr->AllowFirstRead();
+  cache.Close();
+
+  EXPECT_TRUE(ended);
+  EXPECT_EQ(-1, read.get());
+}
+
+TEST(TestFileCache, CloseDoesNotRetryAbortedReadOfThrottledSource)
+{
+  using namespace std::chrono_literals;
+
+  auto source = std::make_unique<CGatedFileCacheSource>();
+  auto* sourcePtr = source.get();
+  sourcePtr->SetFirstReadSize(64 * 1024);
+  TestFileCache cache{READ_AUDIO_VIDEO, std::move(source)};
+
+  ASSERT_TRUE(cache.Open(CURL{"mock://server/movie.mkv"}));
+  ASSERT_TRUE(sourcePtr->WaitForFirstRead(5s));
+
+  // far more is cached than this rate asks for
+  uint32_t rate = 1;
+  EXPECT_EQ(0, cache.IoControl(IOControl::CACHE_SETRATE, &rate));
+  // the rate is only known when some time has passed
+  std::this_thread::sleep_for(20ms);
+  sourcePtr->AllowFirstRead();
+  ASSERT_TRUE(cache.WaitForDirectSeekWait(5s));
+  ASSERT_FALSE(sourcePtr->WaitForZeroRead(0ms));
+
+  const auto start = std::chrono::steady_clock::now();
+  cache.Close();
+  EXPECT_LT(std::chrono::steady_clock::now() - start, 1s);
 }
 
 TEST(TestFileCache, FailedSourceSeekPropagatesErrorAndQuarantinesReads)

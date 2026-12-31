@@ -12,6 +12,7 @@
 #include "utils/HttpHeader.h"
 #include "utils/RingBuffer.h"
 
+#include <atomic>
 #include <map>
 #include <string>
 
@@ -113,6 +114,7 @@ namespace XFILE
           unsigned int m_overflowSize; // size of the overflow buffer
           int m_stillRunning; // Is background url fetch still in progress
           bool m_cancelled;
+          const std::atomic<bool>* m_aborted{nullptr}; // of the file, outlives a change of the state
           int64_t m_fileSize;
           int64_t m_filePos;
           bool m_bFirstLoop;
@@ -159,6 +161,7 @@ namespace XFILE
     protected:
       CReadState* m_state;
       CReadState* m_oldState;
+      std::atomic<bool> m_aborted{false};
       unsigned int m_bufferSize;
       int64_t m_writeOffset = 0;
 

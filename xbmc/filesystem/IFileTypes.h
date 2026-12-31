@@ -75,6 +75,7 @@ enum class IOControl
   SET_CACHE = 8, /**< CFileCache */
   SET_RETRY = 16, /**< Enable/disable retry within the protocol handler (if supported) */
   CACHE_READ_ERROR = 17, /**< return 1 if CFileCache hit a permanent read/seek error, 0 if not */
+  ABORT = 18, /**< end a read that waits for data, and every later one until the file is opened again (if supported), from any thread */
 };
 
 enum class CURLOptionType

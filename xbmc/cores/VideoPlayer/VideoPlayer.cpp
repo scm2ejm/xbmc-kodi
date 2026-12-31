@@ -868,7 +868,12 @@ bool CVideoPlayer::OpenFile(const CFileItem& file, const CPlayerOptions &options
     params.m_item = file;
     params.m_options = options;
     params.m_item.SetMimeTypeForInternetFile();
+    // the player may be waiting for data of the current file. Lock first, once the message is
+    // there the input can be that of the new file
+    std::lock_guard<std::mutex> lock(m_inputMutex);
     m_messenger.Put(std::make_shared<CDVDMsgOpenFile>(params), 1);
+    if (m_input && m_inputPlayed)
+      m_input->Abort();
 
     return true;
   }
@@ -907,8 +912,11 @@ bool CVideoPlayer::CloseFile(bool reopen)
   if(m_pSubtitleDemuxer)
     m_pSubtitleDemuxer->Abort();
 
-  if(m_pInputStream)
-    m_pInputStream->Abort();
+  {
+    std::lock_guard<std::mutex> lock(m_inputMutex);
+    if (m_input)
+      m_input->Abort();
+  }
 
   m_renderManager.UnInit();
 
@@ -956,8 +964,16 @@ void CVideoPlayer::OnStartup()
   UTILS::FONT::ClearTemporaryFonts();
 }
 
+void CVideoPlayer::SetInput(CDVDInputStream* input, bool played)
+{
+  std::lock_guard<std::mutex> lock(m_inputMutex);
+  m_input = input;
+  m_inputPlayed = played;
+}
+
 bool CVideoPlayer::OpenInputStream()
 {
+  SetInput(nullptr, false);
   if (m_pInputStream.use_count() > 1)
     throw std::runtime_error("m_pInputStream reference count is greater than 1");
   m_pInputStream.reset();
@@ -975,6 +991,7 @@ bool CVideoPlayer::OpenInputStream()
     return false;
   }
 
+  SetInput(m_pInputStream.get(), false);
   if (!m_pInputStream->Open())
   {
     CLog::Log(LOGERROR, "CVideoPlayer::OpenInputStream - error opening [{}]",
@@ -1708,6 +1725,9 @@ void CVideoPlayer::Process()
     // check if in an edit (cut or commercial break) that should be automatically skipped
     CheckAutoSceneSkip();
 
+    // an abort while the demuxer is opened again would end the playback instead
+    SetInput(m_pInputStream.get(), m_pDemuxer != nullptr);
+
     // handle messages send to this thread, like seek or demuxer reset requests
     HandleMessages();
 
@@ -1837,6 +1857,10 @@ void CVideoPlayer::Process()
 
     if (!pPacket)
     {
+      // the read was aborted for the next file
+      if (m_messenger.GetPacketCount(CDVDMsg::PLAYER_OPENFILE) > 0)
+        continue;
+
       // when paused, demuxer could be be returning empty
       if (m_playSpeed == DVD_PLAYSPEED_PAUSE)
       {
@@ -3201,6 +3225,8 @@ void CVideoPlayer::OnExit()
   // The loop can exit on abort without reaching the release in it.
   ReleaseAudioFormatHold();
 
+  SetInput(nullptr, false);
+
   // set event to inform openfile something went wrong in case openfile is still waiting for this event
   SetCaching(CACHESTATE_DONE);
 
@@ -3326,6 +3352,8 @@ void CVideoPlayer::HandleMessages()
       m_outboundEvents->Submit([this]() {
         m_callback.OnPlayBackStarted(m_item);
       });
+
+      SetInput(nullptr, false);
 
       FlushBuffers(DVD_NOPTS_VALUE, true, true);
       m_renderManager.Flush(false, false);

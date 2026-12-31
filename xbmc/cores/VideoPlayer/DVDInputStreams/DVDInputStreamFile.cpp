@@ -78,12 +78,32 @@ bool CDVDInputStreamFile::Open()
     m_content = m_pFile->GetImplementation()->GetProperty(XFILE::FileProperty::CONTENT_TYPE);
 
   m_eof = false;
+
+  std::lock_guard<std::mutex> lock(m_abortMutex);
+  m_canAbort = true;
+  if (m_aborted)
+    m_pFile->IoControl(IOControl::ABORT, nullptr);
   return true;
 }
 
 // close file and reset everything
+void CDVDInputStreamFile::Abort()
+{
+  CDVDInputStream::Abort();
+
+  // called from another thread, while a read can wait for a source that has stalled
+  std::lock_guard<std::mutex> lock(m_abortMutex);
+  if (m_canAbort)
+    m_pFile->IoControl(IOControl::ABORT, nullptr);
+}
+
 void CDVDInputStreamFile::Close()
 {
+  {
+    std::lock_guard<std::mutex> lock(m_abortMutex);
+    m_canAbort = false;
+  }
+
   if (m_pFile)
   {
     m_pFile->Close();
