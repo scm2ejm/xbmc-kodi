@@ -526,7 +526,8 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
           CActiveAEStream *stream;
           stream = *(CActiveAEStream**)msg->data;
           stream->m_drain = true;
-          stream->m_processingBuffers->SetDrain(true);
+          if (stream->m_processingBuffers)
+            stream->m_processingBuffers->SetDrain(true);
           msg->Reply(CActiveAEDataProtocol::ACC);
           stream->m_streamPort->SendInMessage(CActiveAEDataProtocol::STREAMDRAINED);
           return;
@@ -1064,9 +1065,40 @@ void CActiveAE::StateMachine(int signal, Protocol *port, Message *msg)
           m_stats.SetSuspended(false);
           m_extDeferData = false;
           return;
+        case CActiveAEControlProtocol::RECONFIGURE:
+          LoadSettings();
+          return;
         case CActiveAEControlProtocol::DEVICECHANGE:
         case CActiveAEControlProtocol::DEFAULTDEVICECHANGE:
         case CActiveAEControlProtocol::DEVICECOUNTCHANGE:
+          return;
+        default:
+          break;
+        }
+      }
+      else if (port == &m_dataPort)
+      {
+        switch (signal)
+        {
+        case CActiveAEDataProtocol::NEWSTREAM:
+        {
+          // gets its buffers and the sink from Configure() after the display reset
+          MsgStreamNew* streamMsg = reinterpret_cast<MsgStreamNew*>(msg->data);
+          CActiveAEStream* stream = m_extSuspended ? nullptr : CreateStream(streamMsg);
+          if (stream)
+          {
+            msg->Reply(CActiveAEDataProtocol::ACC, &stream, sizeof(CActiveAEStream*));
+            LoadSettings();
+          }
+          else
+            msg->Reply(CActiveAEDataProtocol::ERR);
+          return;
+        }
+        case CActiveAEDataProtocol::FREESTREAM:
+          DiscardStream(reinterpret_cast<MsgStreamFree*>(msg->data)->stream);
+          msg->Reply(CActiveAEDataProtocol::ACC);
+          return;
+        case CActiveAEDataProtocol::PLAYSOUND:
           return;
         default:
           break;
@@ -1272,7 +1304,9 @@ void CActiveAE::Process()
       gotMsg = true;
       port = &m_sink.m_dataPort;
     }
-    else if (!m_extDeferData)
+    // Creating and freeing a stream is answered while suspended too. The display reset comes from
+    // the application thread, which may wait for the thread that sent the request.
+    else if (!m_extDeferData || m_state == AE_TOP_CONFIGURED_SUSPEND)
     {
       // check data port
       if (m_dataPort.ReceiveOutMessage(&msg))
@@ -1281,7 +1315,7 @@ void CActiveAE::Process()
         port = &m_dataPort;
       }
       // stream data ports
-      else
+      else if (!m_extDeferData)
       {
         std::list<CActiveAEStream*>::iterator it;
         for(it=m_streams.begin(); it!=m_streams.end(); ++it)
@@ -1751,7 +1785,8 @@ void CActiveAE::SFlushStream(CActiveAEStream *stream)
     stream->m_processingSamples.front()->Return();
     stream->m_processingSamples.pop_front();
   }
-  stream->m_processingBuffers->Flush();
+  if (stream->m_processingBuffers)
+    stream->m_processingBuffers->Flush();
   stream->m_streamPort->Purge();
   stream->m_bufferedTime = 0.0;
   stream->m_paused = false;
@@ -3869,9 +3904,6 @@ IAE::StreamPtr CActiveAE::MakeStream(AEAudioFormat& audioFormat,
   {
     return nullptr;
   }
-
-  if (IsSuspended())
-    return NULL;
 
   //! @todo pass number of samples in audio packet
 

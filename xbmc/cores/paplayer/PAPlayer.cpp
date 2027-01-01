@@ -519,8 +519,8 @@ inline bool PAPlayer::PrepareStream(StreamInfo *si)
     m_currentStream->m_stream->RegisterSlave(si->m_stream.get());
   }
 
-  /* fill the stream's buffer */
-  while(si->m_stream->IsBuffering())
+  // fill the stream's buffer. CloseFile() waits for this, and may keep the stream from getting one.
+  while (si->m_stream->IsBuffering() && !m_bStop)
   {
     int status = si->m_decoder.GetStatus();
     if (status == STATUS_ENDED   ||
