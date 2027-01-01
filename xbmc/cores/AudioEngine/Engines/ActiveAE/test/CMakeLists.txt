@@ -5,6 +5,7 @@ set(SOURCES TestActiveAEBuffer.cpp
             TestActiveAEResampleFFMPEG.cpp
             TestActiveAESound.cpp
             TestActiveAEStream.cpp
+            TestActiveAESuspended.cpp
             TestActiveAESync.cpp)
 
 core_add_test_library(audioengine_activeae_test)
